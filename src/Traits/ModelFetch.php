@@ -46,6 +46,12 @@ trait ModelFetch
     #[NoDB, JsonExclude]
     public protected(set) array $originalValues = [];
 
+    /** @var array<string, string> Snake-case column name of each camelCase property name, computed once */
+    private static array $snakeCaseColumnNames = [];
+
+    /** @var array<class-string, ReflectionClass<Model>|ReflectionClass<ModelCollection<Model>>> Reflections used to create lazy relation proxies */
+    private static array $lazyProxyReflections = [];
+
     /**
      * Fetch model's data from DB
      *
@@ -162,7 +168,7 @@ trait ModelFetch
             if (array_key_exists($name, $row)) {
                 $val = $row[$name];
             } else {
-                $snakeName = Strings::toSnakeCase($name);
+                $snakeName = self::$snakeCaseColumnNames[$name] ??= Strings::toSnakeCase($name);
                 if ( ! array_key_exists($snakeName, $row)) {
                     // TODO: Maybe throw an exception
                     continue;
@@ -257,7 +263,7 @@ trait ModelFetch
                 }
 
                 if ($relation['loadingType'] === LoadingType::LAZY) {
-                    $reflection = new ReflectionClass($className);
+                    $reflection = self::$lazyProxyReflections[$className] ??= new ReflectionClass($className);
                     /** @phpstan-ignore argument.type */
                     $this->$propertyName = $reflection->newLazyProxy($factoryClosure);
                     break;
@@ -325,7 +331,8 @@ trait ModelFetch
                 }
 
                 if ($relation['loadingType'] === LoadingType::LAZY) {
-                    $reflection = new ReflectionClass($collectionClass);
+                    /** @phpstan-ignore assign.propertyType (custom collection classes come from the property type) */
+                    $reflection = self::$lazyProxyReflections[$collectionClass] ??= new ReflectionClass($collectionClass);
                     /** @phpstan-ignore argument.type */
                     $this->$propertyName = $reflection->newLazyProxy($factoryClosure);
                     break;
@@ -393,7 +400,7 @@ trait ModelFetch
                 }
 
                 if ($relation['loadingType'] === LoadingType::LAZY) {
-                    $reflection = new ReflectionClass($collectionClass);
+                    $reflection = self::$lazyProxyReflections[$collectionClass] ??= new ReflectionClass($collectionClass);
                     /** @phpstan-ignore argument.type */
                     $this->$propertyName = $reflection->newLazyProxy($factoryClosure);
                     break;
