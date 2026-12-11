@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Lsr\Orm;
 
+use Closure;
 use Lsr\Orm\Attributes\ColumnType;
 use Lsr\Orm\Attributes\Factory;
 use Lsr\Orm\Config\ModelConfig;
+use Lsr\Orm\Exceptions\LazyLoadingViolationException;
 use Lsr\Orm\Interfaces\LoadedModel;
 use Lsr\Orm\Lifecycle\ModelLifecycleHookInterface;
 use Lsr\Orm\Lifecycle\ModelLifecycleScopeInterface;
@@ -30,6 +32,13 @@ final class ModelRepository
 
     private static ?ModelLifecycleHookInterface $lifecycleHook = null;
 
+    private static bool $lazyBatching = false;
+
+    private static bool $preventLazyLoading = false;
+
+    /** @var (Closure(Model, string): void)|null */
+    private static ?Closure $lazyLoadingViolationHandler = null;
+
     /** @var array<class-string<Model>, string> */
     public static array $cacheFileName = [];
     /** @var array<class-string<Model>, string> */
@@ -49,6 +58,50 @@ final class ModelRepository
     public static array $factory = [];
     /** @var array<class-string<Model>, array<string, ColumnType|null>> Resolved property column types */
     public static array $columnTypes = [];
+
+    /**
+     * Batch the lazy relations of models that were loaded by one `ModelQuery::get()`.
+     *
+     * Off by default. A relation attribute with `batch: true` or `batch: false` overrides this switch.
+     */
+    public static function setLazyBatching(bool $enabled): void {
+        self::$lazyBatching = $enabled;
+    }
+
+    public static function isLazyBatching(): bool {
+        return self::$lazyBatching;
+    }
+
+    /**
+     * Report lazy relations that would run their own query (the N+1 problem), for development and tests.
+     *
+     * While prevented, initializing a lazy relation outside a batch (see `setLazyBatching()`) and outside
+     * `ModelQuery::with()` throws a {@see LazyLoadingViolationException}. A relation that needs no query, because
+     * the related model is already loaded, does not count.
+     *
+     * @param  (callable(Model, string): void)|null  $handler  Called with the model and the property name instead of
+     *     throwing, e.g. to only log the violation. The relation then loads on its own.
+     */
+    public static function preventLazyLoading(bool $prevent = true, ?callable $handler = null): void {
+        self::$preventLazyLoading = $prevent;
+        self::$lazyLoadingViolationHandler = $handler === null ? null : Closure::fromCallable($handler);
+    }
+
+    public static function isPreventingLazyLoading(): bool {
+        return self::$preventLazyLoading;
+    }
+
+    /**
+     * @throws LazyLoadingViolationException
+     * @internal
+     */
+    public static function lazyLoadingViolation(Model $model, string $property): void {
+        if (self::$lazyLoadingViolationHandler !== null) {
+            (self::$lazyLoadingViolationHandler)($model, $property);
+            return;
+        }
+        throw new LazyLoadingViolationException($model::class, $property);
+    }
 
     public static function setLifecycleHook(?ModelLifecycleHookInterface $hook): void {
         self::$lifecycleHook = $hook;

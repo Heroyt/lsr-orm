@@ -335,6 +335,7 @@ trait ModelConfigProvider
                     'localKey'    => $localKey,
                     'loadingType' => $attributeClass->loadingType,
                     'factoryMethod' => $attributeClass->factoryMethod,
+                    'batch'       => $attributeClass->batch,
                 ];
                 if ($attributeClass->factoryMethod !== null && ! static::getReflection()->hasMethod(
                     $attributeClass->factoryMethod,

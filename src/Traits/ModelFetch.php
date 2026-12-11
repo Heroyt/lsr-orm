@@ -24,6 +24,7 @@ use Lsr\Orm\Exceptions\ModelNotFoundException;
 use Lsr\Orm\Exceptions\UndefinedPropertyException;
 use Lsr\Orm\Exceptions\ValidationException;
 use Lsr\Orm\Interfaces\InsertExtendInterface;
+use Lsr\Orm\LazyBatch;
 use Lsr\Orm\Lifecycle\ModelLifecycleEvent;
 use Lsr\Orm\LoadingType;
 use Lsr\Orm\Model;
@@ -232,7 +233,10 @@ trait ModelFetch
                     /**
                      * @return Model|null
                      */
-                    $factoryClosure = fn () => $this->$method();
+                    $factoryClosure = function () use ($method, $propertyName, $relation, $property) {
+                        $batched = $this->resolveLazyRelation($propertyName, $relation, $property);
+                        return $batched !== false ? $batched : $this->$method();
+                    };
                 } else {
                     // Check for nullable relations before constructing the ID-based loader.
                     if ($id === null) {
@@ -246,7 +250,26 @@ trait ModelFetch
                      * @return Model|null
                      * @throws ModelNotFoundException
                      */
-                    $factoryClosure = function () use ($factory, $id, $className, $property) {
+                    $factoryClosure = function () use ($factory, $id, $className, $property, $propertyName, $relation) {
+                        $batched = $this->resolveLazyRelation(
+                            $propertyName,
+                            $relation,
+                            $property,
+                            isset($factory) ? null : $className,
+                            $id,
+                        );
+                        if ($batched instanceof Model) {
+                            return $batched;
+                        }
+                        if ($batched === null) {
+                            // The batch did not find the related model
+                            if ( ! $property['allowsNull']) {
+                                throw new ModelNotFoundException(
+                                    $className . ' model of ID ' . $id . ' was not found.',
+                                );
+                            }
+                            return null;
+                        }
                         try {
                             return isset($factory) ?
                                 $factory->factoryClass::getById($id, $factory->defaultOptions)
@@ -307,9 +330,12 @@ trait ModelFetch
                     /**
                      * @return ModelCollection<Model>
                      */
-                    $factoryClosure = function () use ($method, $propertyName) {
+                    $factoryClosure = function () use ($method, $propertyName, $relation, $property, $collectionClass) {
+                        $batched = $this->resolveLazyRelation($propertyName, $relation, $property);
                         /** @var ModelCollection<Model> $entities */
-                        $entities = $this->$method();
+                        $entities = $batched !== false
+                            ? $this->toRelationCollection($batched, $collectionClass)
+                            : $this->$method();
                         $this->originalValues[$propertyName] = $entities->map(fn (Model $m) => $m->id);
                         return $entities;
                     };
@@ -317,14 +343,17 @@ trait ModelFetch
                     /**
                      * @return ModelCollection<Model>
                      */
-                    $factoryClosure = function () use ($className, $id, $collectionClass, $foreignKey, $propertyName) {
+                    $factoryClosure = function () use ($className, $id, $collectionClass, $foreignKey, $propertyName, $relation, $property) {
+                        $batched = $this->resolveLazyRelation($propertyName, $relation, $property);
                         /** @var ModelCollection<Model> $entities */
-                        $entities = new $collectionClass(
-                            $className::query()
-                                ->where('%n = %i', $foreignKey, $id)
-                                ->cacheTags($this::TABLE . '/' . $this->id . '/relations')
-                                ->get(),
-                        );
+                        $entities = $batched !== false
+                            ? $this->toRelationCollection($batched, $collectionClass)
+                            : new $collectionClass(
+                                $className::query()
+                                    ->where('%n = %i', $foreignKey, $id)
+                                    ->cacheTags($this::TABLE . '/' . $this->id . '/relations')
+                                    ->get(),
+                            );
                         $this->originalValues[$propertyName] = $entities->map(fn (Model $m) => $m->id);
                         return $entities;
                     };
@@ -372,9 +401,12 @@ trait ModelFetch
                     /**
                      * @return ModelCollection<Model>
                      */
-                    $factoryClosure = function () use ($method, $propertyName) {
+                    $factoryClosure = function () use ($method, $propertyName, $relation, $property, $collectionClass) {
+                        $batched = $this->resolveLazyRelation($propertyName, $relation, $property);
                         /** @var ModelCollection<Model> $entities */
-                        $entities = $this->$method();
+                        $entities = $batched !== false
+                            ? $this->toRelationCollection($batched, $collectionClass)
+                            : $this->$method();
                         $this->originalValues[$propertyName] = $entities->map(fn (Model $m) => $m->id);
                         return $entities;
                     };
@@ -386,14 +418,17 @@ trait ModelFetch
                     /**
                      * @return ModelCollection<Model>
                      */
-                    $factoryClosure = function () use ($className, $collectionClass, $propertyName, $connectionQuery) {
+                    $factoryClosure = function () use ($className, $collectionClass, $propertyName, $connectionQuery, $relation, $property) {
+                        $batched = $this->resolveLazyRelation($propertyName, $relation, $property);
                         /** @var ModelCollection<Model> $entities */
-                        $entities = new $collectionClass(
-                            $className::query()
-                                ->where('%n IN %sql', $className::getPrimaryKey(), $connectionQuery)
-                                ->cacheTags($this::TABLE . '/' . $this->id . '/relations')
-                                ->get(),
-                        );
+                        $entities = $batched !== false
+                            ? $this->toRelationCollection($batched, $collectionClass)
+                            : new $collectionClass(
+                                $className::query()
+                                    ->where('%n IN %sql', $className::getPrimaryKey(), $connectionQuery)
+                                    ->cacheTags($this::TABLE . '/' . $this->id . '/relations')
+                                    ->get(),
+                            );
                         $this->originalValues[$propertyName] = $entities->map(fn (Model $m) => $m->id);
                         return $entities;
                     };
@@ -631,6 +666,70 @@ trait ModelFetch
 
         // Check other values
         return $originalValue !== $currentValue;
+    }
+
+    /**
+     * Id of the model that a to-one relation pointed to when this model was hydrated.
+     *
+     * @internal Used by relation batching.
+     */
+    public function getRelationKey(string $property): ?int {
+        return $this->relationIds[$property] ?? null;
+    }
+
+    /**
+     * Assign an already loaded relation value and mark it unchanged.
+     *
+     * @param  Model|ModelCollection<Model>|null  $value
+     * @internal Used by relation batching and `ModelQuery::with()`.
+     */
+    public function setLoadedRelation(string $property, Model | ModelCollection | null $value): void {
+        $this->$property = $value;
+        $this->originalValues[$property] = $value instanceof ModelCollection
+            ? $value->map(static fn (Model $m) => $m->id)
+            : $value?->id;
+    }
+
+    /**
+     * Serve a lazy relation from the batch of the result set this model was loaded with.
+     *
+     * Also reports a lazy relation that is going to run its own query when lazy loading is prevented.
+     *
+     * @param  RelationConfig  $relation
+     * @param  PropertyConfig  $property
+     * @param  class-string<Model>|null  $targetClass  Class of a to-one target that is loaded by its id,
+     *     which needs no query when it is already loaded
+     *
+     * @return Model|ModelCollection<Model>|array<int, Model>|null|false `false` when the relation has to load itself
+     */
+    private function resolveLazyRelation(
+        string  $propertyName,
+        array   $relation,
+        array   $property,
+        ?string $targetClass = null,
+        ?int    $targetId = null,
+    ): Model | ModelCollection | array | null | false {
+        if ($relation['loadingType'] !== LoadingType::LAZY) {
+            return false;
+        }
+        $batched = LazyBatch::resolve($this, $propertyName, $relation, $property);
+        if (
+            $batched === false
+            && ModelRepository::isPreventingLazyLoading()
+            && ! ($targetClass !== null && $targetId !== null && ModelRepository::getInstance($targetClass, $targetId) !== null)
+        ) {
+            ModelRepository::lazyLoadingViolation($this, $propertyName);
+        }
+        return $batched;
+    }
+
+    /**
+     * @param  Model|ModelCollection<Model>|array<int, Model>|null  $batched
+     * @param  class-string<ModelCollection<Model>>  $collectionClass
+     * @return ModelCollection<Model>
+     */
+    private function toRelationCollection(Model | ModelCollection | array | null $batched, string $collectionClass): ModelCollection {
+        return $batched instanceof ModelCollection ? $batched : new $collectionClass(is_array($batched) ? $batched : []);
     }
 
     /**

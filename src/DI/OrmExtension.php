@@ -20,6 +20,7 @@ use Symfony\Component\Console\Command\Command;
 /**
  * @property-read object{
  *     commands: bool,
+ *     lazyBatching: bool,
  *     logging: object{provider: ?string, storage: ?string, directory: ?string}
  * } $config
  */
@@ -28,6 +29,7 @@ final class OrmExtension extends CompilerExtension
     public function getConfigSchema(): Schema {
         return Expect::structure([
             'commands' => Expect::bool()->default(true),
+            'lazyBatching' => Expect::bool()->default(false),
             'logging' => Expect::structure([
                 'provider' => Expect::string()->pattern('@[a-zA-Z0-9_.-]+')->nullable(),
                 'storage' => Expect::string()->pattern('@[a-zA-Z0-9_.-]+')->nullable(),
@@ -92,6 +94,10 @@ final class OrmExtension extends CompilerExtension
     }
 
     public function afterCompile(ClassType $class): void {
+        $this->initialization->addBody(
+            '\\' . ModelRepository::class . '::setLazyBatching(?);',
+            [$this->config->lazyBatching],
+        );
         $this->initialization->addBody(
             '\\' . ModelRepository::class . '::setLoggerProvider($this->getService(?));',
             [$this->prefix('loggerProvider')],

@@ -28,6 +28,36 @@ class ModelQuery
     /** @var array<string, list<string>> */
     private array $translationLocales = [];
 
+    /** @var list<string> Relation paths to load together with the models */
+    private array $with = [];
+
+    /**
+     * Eager-load relations of the queried models, one query per relation level.
+     *
+     * Paths may be nested with dots, e.g. `'players.user'`. Works for `get()` and `first()`, independently of the
+     * lazy batching switch. Relations that are already loaded are kept as they are.
+     *
+     * @param  non-empty-string  ...$paths  Relation property names, optionally nested (`players.user`)
+     * @return $this
+     */
+    public function with(string ...$paths): static {
+        $properties = $this->className::getModelConfig()->properties;
+        foreach ($paths as $path) {
+            $segments = explode('.', $path);
+            $relation = $properties[$segments[0]]['relation'] ?? null;
+            if ($relation === null || $relation['type'] === Translations::class) {
+                throw new InvalidArgumentException(
+                    $this->className . '::$' . $segments[0] . ' is not a relation that can be loaded with with().',
+                );
+            }
+            if (in_array('', $segments, true)) {
+                throw new InvalidArgumentException('Invalid relation path "' . $path . '".');
+            }
+            $this->with[] = $path;
+        }
+        return $this;
+    }
+
     /**
      * Preload a locale-keyed relation without changing parent filtering or pagination.
      *
@@ -222,6 +252,9 @@ class ModelQuery
                 $className = $this->className;
                 $model = new $className($row->{$this->className::getPrimaryKey()}, $row);
                 $this->preloadTranslations([$model]);
+                if ($this->with !== []) {
+                    EagerLoader::load([$model], $this->with, $cache);
+                }
             }
         } catch (Throwable $exception) {
             ModelRepository::completeLifecycle(
@@ -244,6 +277,27 @@ class ModelQuery
      * @throws ValidationException
      */
     public function get(bool $cache = true): array {
+        return $this->fetchModels($cache)[0];
+    }
+
+    /**
+     * Get the models grouped by the value of a column of the queried table.
+     *
+     * @param  string  $column  Column of the queried table, e.g. a foreign key
+     *
+     * @return array<int|string, array<int, T&LoadedModel>> Models keyed by the column value and then by their id
+     * @throws ValidationException
+     * @internal Used by relation batching.
+     */
+    public function getGrouped(string $column, bool $cache = true): array {
+        return $this->fetchModels($cache, $column)[1];
+    }
+
+    /**
+     * @param  string|null  $groupBy
+     * @return array{0: array<int, T&LoadedModel>, 1: array<int|string, array<int, T&LoadedModel>>}
+     */
+    private function fetchModels(bool $cache, ?string $groupBy = null): array {
         $scope = ModelRepository::beginLifecycle(
             ModelLifecycleEvent::QUERY,
             ModelLifecycleEvent::GET,
@@ -256,14 +310,28 @@ class ModelQuery
             $className = $this->className;
             /** @var array<int, T&LoadedModel> $models */
             $models = [];
+            /** @var array<int|string, array<int, T&LoadedModel>> $groups */
+            $groups = [];
             foreach ($rows as $row) {
                 assert(is_int($row->$pk));
                 try {
-                    $models[$row->{$pk}] = $className::get($row->$pk, $row);
+                    $model = $className::get($row->$pk, $row);
+                    $models[$row->{$pk}] = $model;
+                    if ($groupBy !== null) {
+                        $key = $row->$groupBy;
+                        assert(is_int($key) || is_string($key));
+                        $groups[$key][$row->{$pk}] = $model;
+                    }
                 } catch (ModelNotFoundException) {
                 }
             }
+            if (LazyBatch::isPossible($className)) {
+                LazyBatch::attach($models);
+            }
             $this->preloadTranslations($models);
+            if ($this->with !== []) {
+                EagerLoader::load(array_values($models), $this->with, $cache);
+            }
         } catch (Throwable $exception) {
             ModelRepository::completeLifecycle(
                 $scope,
@@ -277,6 +345,6 @@ class ModelQuery
             ModelLifecycleEvent::SUCCESS,
             count($models),
         );
-        return $models;
+        return [$models, $groups];
     }
 }

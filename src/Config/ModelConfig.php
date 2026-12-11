@@ -24,6 +24,7 @@ use Lsr\Orm\Model;
  *     localKey: string,
  *     loadingType: LoadingType,
  *     factoryMethod: string|null,
+ *     batch?: bool|null,
  *     mappedBy?: string,
  *     localeProperty?: string
  * }

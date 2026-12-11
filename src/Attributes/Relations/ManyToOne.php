@@ -19,6 +19,7 @@ class ManyToOne extends ModelRelation
      * @param  class-string<Model>|null  $class
      * @param  LoadingType  $loadingType
      * @param  null|non-empty-string  $factoryMethod
+     * @param  bool|null  $batch  Load this lazy relation for the whole result set at once (`true`), always on its own (`false`) or follow the global `lazyBatching` setting (`null`)
      */
     public function __construct(
         public string      $foreignKey = '',
@@ -26,6 +27,7 @@ class ManyToOne extends ModelRelation
         public ?string     $class = null,
         public LoadingType $loadingType = LoadingType::LAZY,
         public ?string $factoryMethod = null,
+        public ?bool $batch = null,
     ) {
     }
 
