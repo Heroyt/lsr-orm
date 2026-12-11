@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TestCases\Models;
 
+use Lsr\Orm\ModelRepository;
 use Mocks\Models\ModelA;
 use Mocks\Models\ModelD;
 use Mocks\Models\ModelE;
@@ -54,8 +55,8 @@ class ModelExtendedTest extends TestCase
         self::assertTrue($modelD->save());
 
         // Reload the model to verify changes persisted
-        ModelE::clearInstances();
-        ModelD::clearInstances();
+        ModelRepository::clearInstances(ModelE::class);
+        ModelRepository::clearInstances(ModelD::class);
         $modelD = ModelD::get(1);
         $modelE2 = ModelE::get(2);
 
@@ -68,8 +69,8 @@ class ModelExtendedTest extends TestCase
         self::assertTrue($modelD->save());
 
         // Reload and verify
-        ModelE::clearInstances();
-        ModelD::clearInstances();
+        ModelRepository::clearInstances(ModelE::class);
+        ModelRepository::clearInstances(ModelD::class);
         $modelD = ModelD::get(1);
         $modelE2 = ModelE::get(2);
 
@@ -108,7 +109,7 @@ class ModelExtendedTest extends TestCase
         self::assertFalse($model->hasChanged('age'));
 
         // Verify the changes were actually saved
-        ModelA::clearInstances();
+        ModelRepository::clearInstances(ModelA::class);
         $reloadedModel = ModelA::get($model->id);
         self::assertEquals('new name', $reloadedModel->name);
         self::assertEquals(30, $reloadedModel->age);
@@ -124,7 +125,6 @@ class ModelExtendedTest extends TestCase
         $modelD = ModelD::get(1);
         $reflection = new ReflectionObject($modelD);
         $method = $reflection->getMethod('updateManyToManyRelations');
-        $method->setAccessible(true);
 
         // Test the method directly
         $result = $method->invoke($modelD, false);
@@ -139,8 +139,8 @@ class ModelExtendedTest extends TestCase
         self::assertTrue($result);
 
         // Verify changes were saved
-        ModelE::clearInstances();
-        ModelD::clearInstances();
+        ModelRepository::clearInstances(ModelE::class);
+        ModelRepository::clearInstances(ModelD::class);
         $reloadedModelD = ModelD::get(1);
         self::assertCount(2, $reloadedModelD->models);
         self::assertFalse($reloadedModelD->models->contains($modelE));
