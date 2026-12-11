@@ -10,7 +10,6 @@ use Dibi\Drivers\PdoDriver;
 use Dibi\Exception;
 use Dibi\Expression;
 use Dibi\Literal;
-use Error;
 use Lsr\Db\DB;
 use Lsr\Helpers\Tools\Strings;
 use Lsr\Orm\Attributes\Relations\ManyToMany;
@@ -372,15 +371,8 @@ trait ModelSave
 
                 // Do not include lazy-loaded fields that have not been set yet
                 $reflection = new ReflectionProperty($this, $propertyName);
-                try {
-                    if ( ! $reflection->isInitialized($this)) {
-                        continue;
-                    }
-                } catch (Error $e) {
-                    if (str_contains($e->getMessage(), 'must not be accessed before initialization')) {
-                        continue;
-                    }
-                    throw $e;
+                if ( ! $reflection->isInitialized($this)) {
+                    continue;
                 }
 
                 switch ($relation['type']) {
