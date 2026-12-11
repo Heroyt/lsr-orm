@@ -2,7 +2,7 @@
   "name": "lsr/orm",
   "license": "MIT",
   "description": "Laser framework core - ORM",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "repositories": [
     {
       "type": "composer",
