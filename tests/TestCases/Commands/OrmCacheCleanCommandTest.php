@@ -36,6 +36,8 @@ final class OrmCacheCleanCommandTest extends TestCase
         file_put_contents($this->directory . '/model-config.php', '<?php return [];');
         file_put_contents($this->directory . '/model-config.php.lock', '');
         file_put_contents($this->directory . '/model-config.php.meta', '');
+        // Left behind by a process that died while generating the config.
+        file_put_contents($this->directory . '/model-config.php.0123456789abcdef.tmp', '');
         $unrelatedFile = $this->directory . '/keep.txt';
         file_put_contents($unrelatedFile, '');
 
@@ -48,6 +50,7 @@ final class OrmCacheCleanCommandTest extends TestCase
         self::assertFileDoesNotExist($this->directory . '/model-config.php');
         self::assertFileDoesNotExist($this->directory . '/model-config.php.lock');
         self::assertFileDoesNotExist($this->directory . '/model-config.php.meta');
+        self::assertFileDoesNotExist($this->directory . '/model-config.php.0123456789abcdef.tmp');
         self::assertFileExists($unrelatedFile);
         self::assertStringContainsString('ORM cache cleared successfully.', $tester->getDisplay());
     }

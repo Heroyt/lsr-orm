@@ -59,7 +59,7 @@ final class OrmCacheCleanCommand extends Command
                 continue;
             }
 
-            foreach (['*.php.lock', '*.php.meta'] as $pattern) {
+            foreach (['*.php.lock', '*.php.meta', '*.php.*.tmp'] as $pattern) {
                 $matches = glob($directory . $pattern);
                 if ($matches !== false) {
                     $files = array_merge($files, $matches);

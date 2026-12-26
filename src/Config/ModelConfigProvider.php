@@ -211,13 +211,21 @@ trait ModelConfigProvider
         $helper = FsHelper::getInstance();
         $helper->createDirRecursive($helper->extractPath(TMP_DIR . 'models'));
 
-        if (
-            file_put_contents(
-                static::getCacheFileName(),
-                new PsrPrinter()->printFile($file) . "\nreturn new " . $class->getName() . ';',
-            ) === false
-        ) {
-            throw new RuntimeException('Cannot save file: ' . static::getCacheFileName());
+        // Other processes require the file as soon as it exists, so it is published by a rename only once it is
+        // complete. Processes that generate it at the same time write the same contents, so no lock is needed.
+        $target = static::getCacheFileName();
+        $temporary = $target . '.' . bin2hex(random_bytes(8)) . '.tmp';
+        $contents = new PsrPrinter()->printFile($file) . "\nreturn new " . $class->getName() . ';';
+        if (file_put_contents($temporary, $contents) !== strlen($contents) || ! rename($temporary, $target)) {
+            if (is_file($temporary)) {
+                unlink($temporary);
+            }
+            throw new RuntimeException('Cannot save file: ' . $target);
+        }
+        // A regenerated file may still be cached from before, e.g. with opcache.validate_timestamps=0.
+        if (function_exists('opcache_invalidate')) {
+            // Silenced: opcache.restrict_api turns the call into a warning.
+            @opcache_invalidate($target, true);
         }
     }
 
